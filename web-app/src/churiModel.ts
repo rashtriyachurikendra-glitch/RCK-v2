@@ -9,7 +9,11 @@ export const CHURI_STAGES = [
   { id: 'out_for_delivery', label: 'Out for delivery' },
 ] as const;
 
-export const BANGLES_PER_UNIT:Record<string,number>={'12-Churi Dibbi':12,Lunchbox:72,Toda:298,Katta:164};
+export const BANGLES_PER_UNIT:Record<string,number>={'12-Churi Dibbi':12,Lunchbox:72,Toda:298,Katta:164,Bangle:1};
+export function banglesPerUnit(line:any,unit:string){
+  if(unit==='Set')return Number(line?.component_bangles_per_package||0);
+  return BANGLES_PER_UNIT[unit]||298;
+}
 export function formatChuriQuantity(quantity:number,unit:string){
   const amount=Number(quantity)||0;
   if(unit!=='Toda'&&unit!=='Katta')return `${new Intl.NumberFormat('en-IN',{maximumFractionDigits:2}).format(amount)} ${unit}`;
@@ -23,7 +27,7 @@ export function formatChuriQuantity(quantity:number,unit:string){
 }
 export function unitAtStage(stage:string,line:any,deliveryUnit?:string){
   if(stage===(line.initial_stage||'order_received'))return line.initial_unit||line.package_type||'12-Churi Dibbi';
-  if(stage==='order_received')return line.package_type||'12-Churi Dibbi';
+  if(stage==='order_received')return line.initial_unit||line.package_type||'12-Churi Dibbi';
   if(stage==='bought_from_stock'||stage==='sent_for_coloring'||stage==='colored_received')return 'Toda';
   if(stage==='received_in_godown'||stage==='sent_for_designing'||stage==='finished_received')return 'Katta';
   if(stage==='out_for_delivery')return deliveryUnit||line.delivery_package_type||line.package_type||'12-Churi Dibbi';
@@ -34,16 +38,16 @@ export function getLineStageBalances(line:any,movements:any[],transfers:any[] = 
   const balances:Record<string,number>=Object.fromEntries(CHURI_STAGES.map(stage=>[stage.id,0]));
   const initialStage=line.initial_stage||'order_received';
   const initialUnit=line.initial_unit||line.package_type||'Toda';
-  balances[initialStage]=Number(line.ordered_quantity??line.ordered_toda??0)*(BANGLES_PER_UNIT[initialUnit]||298);
+  balances[initialStage]=Number(line.ordered_quantity??line.ordered_toda??0)*banglesPerUnit(line,initialUnit);
   movements.filter(m=>m.order_line_id===line.id).forEach(m=>{
-    balances[m.from_stage]=(balances[m.from_stage]||0)-Number(m.from_quantity)*(BANGLES_PER_UNIT[m.from_unit]||298);
-    balances[m.to_stage]=(balances[m.to_stage]||0)+Number(m.to_quantity)*(BANGLES_PER_UNIT[m.to_unit]||298);
+    balances[m.from_stage]=(balances[m.from_stage]||0)-Number(m.from_quantity)*banglesPerUnit(line,m.from_unit);
+    balances[m.to_stage]=(balances[m.to_stage]||0)+Number(m.to_quantity)*banglesPerUnit(line,m.to_unit);
   });
   transfers.filter(t=>t.order_line_id===line.id).forEach(t=>{
-    balances[t.source_stage]=(balances[t.source_stage]||0)-Number(t.source_quantity)*(BANGLES_PER_UNIT[t.source_unit]||298);
+    balances[t.source_stage]=(balances[t.source_stage]||0)-Number(t.source_quantity)*banglesPerUnit(line,t.source_unit);
   });
   cancellations.filter(c=>c.order_line_id===line.id).forEach(c=>{
-    balances[c.stage]=(balances[c.stage]||0)-Number(c.quantity)*(BANGLES_PER_UNIT[c.unit]||298);
+    balances[c.stage]=(balances[c.stage]||0)-Number(c.quantity)*banglesPerUnit(line,c.unit);
   });
   return balances;
 }
@@ -52,8 +56,10 @@ export function buildChuriStageStock(tracking:any) {
   const rows:Record<string,any>={};
   const addStageRow=(order:any,line:any,stage:any,color:string,unit:string,quantity:number)=>{
     if(quantity<=0.000001)return;
-    const key=[order.bangle_type,line.size,color,unit,stage.id].join('|');
-    rows[key]??={category:'churi',item_name:`${order.bangle_type} · ${color||'Color not assigned'}`,size:`Size ${line.size} · ${stage.label}`,stage:stage.id,unit,quantity:0,display_name:`${order.bangle_type} · ${color||'Color not assigned'}`};
+    const bangleType=line.bangle_type||order.bangle_type||'Bangle';
+    const design=line.design_name_snapshot||order.design||'No design';
+    const key=[bangleType,line.design_id||design,line.size,color,unit,stage.id].join('|');
+    rows[key]??={category:'churi',item_name:`${bangleType} · ${design} · ${color||'Color not assigned'}`,size:`Size ${line.size} · ${stage.label}`,stage:stage.id,unit,quantity:0,display_name:`${bangleType} · ${design} · ${color||'Color not assigned'}`};
     rows[key].quantity+=quantity;
   };
   tracking.lines.forEach((line:any)=>{
@@ -75,7 +81,7 @@ export function buildChuriStageStock(tracking:any) {
       const units=[unitAtStage(stage.id,line)];
       units.forEach((unit:string)=>{
         const stageBangles=value;
-        const quantity=stageBangles/(BANGLES_PER_UNIT[unit]||298);
+        const quantity=stageBangles/banglesPerUnit(line,unit);
         if(quantity<=0.000001)return;
         addStageRow(order,line,stage,line.color||'',unit,quantity);
       });
